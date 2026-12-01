@@ -733,6 +733,7 @@ def decode_frame(ptype, source, plain, ctx, voice=False):
 NATIVE_SOURCES = (3, 5)
 
 
+VOICE_LEDGER = '.hadesx_voice'                       # hashes of every voice frame ever received, see FolderWriter
 PICTURE_LOG = 'ssdv_log.csv'                         # one line per new picture packet, see FolderWriter
 
 
@@ -754,6 +755,7 @@ class FolderWriter(object):
         self.history = history
         self.fallback = fallback
         os.makedirs(outdir, exist_ok=True)
+        self._voice_seen = None
         self.stats = {'frames': 0, 'new_dat_lines': 0, 'skipped_duplicates': 0, 'files': set(), 'by_type': {}, 'new_by_type': {}}
 
     def _path(self, name):
@@ -828,7 +830,7 @@ class FolderWriter(object):
         touched.append(n_tlm)
         if mode == 'wb':
             new_packet = ptype == 10 and not voice and not os.path.exists(self._path(n_dat))
-            if new_packet or (voice and self._differs(n_dat, dat)):      # new to the folder (voice: or changed)
+            if new_packet or (voice and self._voice_new(dat)):           # new to the folder (voice: never received before)
                 k = (source, ptype)
                 self.stats['new_by_type'][k] = self.stats['new_by_type'].get(k, 0) + 1
             with open(self._path(n_dat), 'wb') as f:
@@ -848,13 +850,34 @@ class FolderWriter(object):
         self._count(source, ptype, touched)
         return touched
 
-    def _differs(self, name, data):
-        """True when the file is missing or holds something else than data."""
-        try:
-            with open(self._path(name), 'rb') as f:
-                return f.read() != data
-        except OSError:
-            return True
+    def _voice_new(self, data):
+        """True when this voice frame (number and audio) was never received before.  Every frame ever received is
+        remembered by a short hash in .hadesx_voice, so a frame heard again later is not counted even when its file
+        was replaced meanwhile by another frame with the same number.  A folder without that list starts from the
+        voice files it holds."""
+        import hashlib
+        h = hashlib.sha1(data).hexdigest()[:16]
+        path = self._path(VOICE_LEDGER)
+        if self._voice_seen is None:
+            seen = set()
+            if os.path.exists(path):
+                with open(path) as f:
+                    seen = set(f.read().split())
+            else:
+                for n in sorted(os.listdir(self.outdir)):
+                    if '_codec2_frame_' in n and n.endswith('.bin'):
+                        with open(self._path(n), 'rb') as f:
+                            seen.add(hashlib.sha1(f.read()).hexdigest()[:16])
+                if seen:
+                    with open(path, 'w') as f:
+                        f.write('\n'.join(sorted(seen)) + '\n')
+            self._voice_seen = seen
+        if h in self._voice_seen:
+            return False
+        self._voice_seen.add(h)
+        with open(path, 'a') as f:
+            f.write(h + '\n')
+        return True
 
     def _log_picture_packet(self, name, t):
         """A picture (SSDV) packet that was not in the folder before: one line in ssdv_log.csv (when it was added,

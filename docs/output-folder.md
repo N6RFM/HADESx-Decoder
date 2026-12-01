@@ -34,6 +34,7 @@ For satellite `NN` (the source address: `03` HADES-SA, `12` UNNE-1B) and packet 
 | `.hadesx_ingested.json` | which recordings were already added (see below) | |
 | `ssdv_log.csv` | one line for every new picture (SSDV) packet: when it was added, when it was received, image, packet, recording (see below) | |
 | `.hadesx_clock.json` | when UNNE-1B booted, worked out from its own clock in each recording; a recording whose time does not fit it gets a warning ([troubleshooting.md](troubleshooting.md)) | |
+| `.hadesx_voice` | a short code for every voice frame ever received, so a frame heard again is not counted as new (below) | |
 | `.hadesx_satnogs.json` | which frames `hadesx --satnogs` already sent to SatNOGS DB, so none goes twice ([satnogs.md](satnogs.md)) | |
 
 The file names, the text, the `.dat` columns and the `.bin` layouts are those of AMSAT-EA's tool.
@@ -64,9 +65,8 @@ Every line starts with the reception time as epoch seconds (UTC) and a second co
 ```
 
 One line per satellite and frame type: how many frames of that type the recording gave. On the **voice** and **picture** lines the
-number in brackets says how many of them are **new to the output folder**: a voice frame that was not stored before, or whose audio
-differs from the stored one (frames are kept by frame number, so a better copy replaces the older), and a picture packet that was
-not there before. Decoding the same recording again says `(0 new)`. Telemetry lines have no such count (their new lines are in
+number in brackets says how many of them are **new to the output folder**: a voice frame that was never received before (frames are
+kept by frame number, so the file holds the newest copy), and a picture packet that was not there before. Decoding the same recording again says `(0 new)`. A voice frame is new only if it was never received before: the folder remembers every voice frame it ever got (`.hadesx_voice`), even after a later frame with the same number replaced its file. Telemetry lines have no such count (their new lines are in
 the "new data line(s)" figure above them), and neither does UNNE-1B's type 10, which is a game payload, not a picture.
 
 ## Adding passes: what "unique additions" means

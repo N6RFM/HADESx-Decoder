@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* **Voice frames are counted as new only if never received before.** The folder keeps a list of every voice frame received (`.hadesx_voice`), so a frame heard again, even after another frame with the same number replaced its file, is no longer counted as new. A folder from an earlier version starts from the voice files it already holds.
+
 ## 1.8.0 - 2026-11-20
 
 HADESx Decoder 1.8.0 decodes new recordings automatically (`hadesx --watch FOLDER`), counts the new voice frames and picture packets in its summary, and records that AMSAT-EA's newer `unne1b.dll` works. Update from 1.7.2 with `git pull`; nothing is lost.

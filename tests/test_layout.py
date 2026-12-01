@@ -187,6 +187,11 @@ def test_new_voice_count(tmp_path):
         w2.write(fr(n, '%02x' % n), 2000 + n)
     w2.write(fr(1, 'ff'), 2005)                                  # same frame number, other audio: counts as new
     assert w2.stats['new_by_type'] == {(12, 15): 1}
+    w3 = FolderWriter(str(tmp_path), history=False)
+    w3.write(fr(1, '01'), 3000)                                  # heard before, its file was replaced meanwhile: not new
+    assert w3.stats['new_by_type'] == {}
+    w3.write(fr(1, 'ee'), 3001)
+    assert w3.stats['new_by_type'] == {(12, 15): 1}
 
 
 def test_watch_decodes_each_new_file_once(tmp_path, monkeypatch):
