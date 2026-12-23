@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.8.1 - 2026-12-23
+
+HADESx Decoder 1.8.1: a safe way to combine two stations' pictures (`hadesx-ssdv --merge`) and an exact count of new voice frames. Update from 1.8.0 with `git pull`; nothing is lost.
 
 * **`hadesx-ssdv FOLDER --merge SOURCE`: a safe way to combine two stations' pictures.** The satellite reuses image numbers, so copying packets between two stations' folders can mix two different pictures. `--merge` (SOURCE is a folder, or a `.zip` of one, with the files at any depth) adds the packets of an image only when the packets both stations have are identical (the last 32 error-correction bytes, which the CRC-32 does not cover, are ignored), the size matches, neither side goes beyond the other's last packet and at least one packet is shared. Other images are skipped and listed with the reason; nothing already in the folder is changed; `--dry-run` only reports. The changed pictures are rebuilt. See docs/output-folder.md.
 * **Docs:** the limitations page now says that image numbers are reused and what that means for a folder; the roadmap item "merge several passes" is done; a troubleshooting row for pictures with bands of another picture.
