@@ -344,6 +344,39 @@ def read_source(source):
     return files
 
 
+HISTORY_FILE = re.compile(r'^(\d{8})-\d{6}_(sat_\d+_type_10_ssdv_img_(\d+)_packet_(\d+))\.tlm$')
+
+
+def history_crcs(source, since):
+    """{(image, packet, CRC-32 as 8 hex digits)} of the packets that the dated history files of `source` (a folder or a .zip) show
+    as received on or after `since` (YYYYMMDD).  A history file is the text report of one frame; its `checksum` line is the
+    CRC-32 that the live .bin of that packet carries at bytes 220-223 while that frame is the newest copy."""
+    found = set()
+
+    def take(name, text):
+        m = HISTORY_FILE.match(name)
+        if not m or m.group(1) < since:
+            return
+        c = re.search(r'checksum\s*:\s*([0-9A-Fa-f]{8})', text)
+        if c:
+            found.add((int(m.group(3)), int(m.group(4)), c.group(1).upper()))
+
+    if os.path.isdir(source):
+        for root, dirs, names in os.walk(source):
+            for n in names:
+                if HISTORY_FILE.match(n):
+                    with open(os.path.join(root, n), 'r', errors='replace') as f:
+                        take(n, f.read())
+    else:
+        import zipfile
+        with zipfile.ZipFile(source) as z:
+            for info in z.infolist():
+                n = os.path.basename(info.filename)
+                if not info.is_dir() and HISTORY_FILE.match(n):
+                    take(n, z.read(info).decode('ascii', 'replace'))
+    return found
+
+
 def packets_of(files):
     """({image: {packet: 256 good bytes}}, [names that could not be used], {(image, packet): file name}) from read_source()."""
     images, bad, names = {}, [], {}
@@ -406,13 +439,27 @@ def judge(mine, theirs):
     return 'add', new, ''
 
 
-def merge(folder, source, dry_run=False, program=None, out=None):
+def merge(folder, source, dry_run=False, program=None, out=None, since=None):
     """Add the picture packets of another station's results (`source`: folder or .zip) to `folder` wherever judge() says it is
     the same picture; nothing already there is changed.  Returns {image: [packet numbers added]}."""
     out = out or sys.stdout
     mine, _ = scan(folder)
     files = read_source(source)
     theirs, bad, names = packets_of(files)
+    if since and theirs:
+        dated = history_crcs(source, since)
+        if not dated:
+            out.write('--since %s: %s has no dated history files (YYYYMMDD-HHMMSS_sat_...tlm) from that day on, so nothing can be merged.\n' % (since, source))
+            return {}
+        dropped = 0
+        for image in list(theirs):
+            for p in list(theirs[image]):
+                if (image, p, theirs[image][p][220:224].hex().upper()) not in dated:
+                    del theirs[image][p]
+                    dropped += 1
+            if not theirs[image]:
+                del theirs[image]
+        out.write('--since %s: %d packet(s) of %s are older than that (or have no history file) and are left out.\n' % (since, dropped, source))
     if not theirs:
         out.write('no SSDV packets (sat_NN_type_10_ssdv_img_III_packet_PPPP.bin) found in %s\n' % source)
         return {}
@@ -550,6 +597,7 @@ def main(argv=None):
     ap.add_argument('--log', action='store_true', help='list when every picture packet arrived (ssdv_log.csv), newest last')
     ap.add_argument('--merge', metavar='SOURCE', help="add the picture packets of another station's results (a folder, or a .zip of one) to FOLDER, "
                     "but only for images that are the same picture; the others are skipped and listed, nothing is overwritten")
+    ap.add_argument('--since', metavar='YYYYMMDD', help='with --merge: take only packets that the dated history files of SOURCE show were received on or after this day (image numbers come back after weeks, so older copies are another picture)')
     ap.add_argument('--set-aside', action='store_true', help='move the packets that this station did not receive itself (copied from another station) out of the images it did receive, into FOLDER/other-stations/ (nothing is deleted); then --merge puts back those that are the same picture')
     ap.add_argument('--dry-run', action='store_true', help='with --merge or --set-aside: only say what would be done, change nothing')
     args = ap.parse_args(argv)
@@ -557,6 +605,8 @@ def main(argv=None):
         sys.exit('hadesx-ssdv: %s is not a folder' % args.folder)
     if args.dry_run and not (args.merge or args.set_aside):
         ap.error('--dry-run goes with --merge or --set-aside')
+    if args.since and not (args.merge and len(args.since) == 8 and args.since.isdigit()):
+        ap.error('--since YYYYMMDD (eight digits) goes with --merge')
     if args.set_aside and args.merge:
         ap.error('use --set-aside and --merge one after the other')
     if args.set_aside:
@@ -566,7 +616,7 @@ def main(argv=None):
         import zipfile
         if not (os.path.isdir(args.merge) or (os.path.isfile(args.merge) and zipfile.is_zipfile(args.merge))):
             sys.exit('hadesx-ssdv: %s is not a folder or a .zip file' % args.merge)
-        merge(args.folder, args.merge, dry_run=args.dry_run, program=args.ssdv)
+        merge(args.folder, args.merge, dry_run=args.dry_run, program=args.ssdv, since=args.since)
         return 0
     images, bad = scan(args.folder)
     if not images:

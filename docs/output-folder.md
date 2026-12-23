@@ -202,6 +202,19 @@ and JPEG of every changed image are rebuilt. A skipped image is not a bad one: r
 `--merge` never makes a picture worse: it refuses an image whose packets already contradict each other (a mixed picture) or would after the
 merge. The check compares the other station with what the folder holds now, so a mix with no contradiction in it cannot be seen.
 
+### Image numbers come back: `--since`
+
+The satellite reuses image numbers, weeks apart (image 48 was received on 15-17 October and again on 10-13 December, and they are
+different pictures). A station's folder keeps the newest copy of each packet number, so its files can be part October and part
+December. If the other station keeps dated history files (`YYYYMMDD-HHMMSS_sat_..._packet_NNNN.tlm`), take only the packets of the run you
+need; a packet is taken only if its CRC-32 is the `checksum` of a history file dated on or after that day:
+
+```bash
+hadesx-ssdv ~/Desktop/Hadesx_Results/hades-sa --merge ~/bristol/Hadesx_Results/hades-sa --since 20261206 --dry-run
+```
+
+The usual checks still apply to what is left. Without history files `--since` merges nothing.
+
 ### Taking back a mixed picture: `--set-aside`
 
 If packets of another station were copied into the folder by hand (or by an older version), a picture this station received can be spoiled by

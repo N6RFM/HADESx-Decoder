@@ -162,3 +162,33 @@ def test_bad_arguments(tmp_path):
         ssdv.main([str(mine), '--dry-run'])
     with pytest.raises(SystemExit):
         ssdv.main([str(mine), '--merge', str(tmp_path / 'nothing.zip')])
+
+
+def history(folder, stamp, image, number, data):
+    base = '%s_sat_03_type_10_ssdv_img_%03d_packet_%04d.tlm' % (stamp, image, number)
+    (folder / base).write_text('*** SSDV frame received ***\nimage id  : %d\npacket id : %d\nchecksum  : %s\nFEC       : 00\n' % (image, number, data[220:224].hex().upper()))
+
+
+def test_since_takes_only_the_packets_of_the_newer_run(tmp_path, capsys):
+    mine = write(tmp_path / 'mine', {(6, n): pkt(6, n, content=2, eoi=(n == 4)) for n in (0, 1, 3, 4)})
+    newer, older = pkt(6, 2, content=2), pkt(6, 5, content=1)
+    shared = pkt(6, 1, content=2)
+    theirs = write(tmp_path / 'theirs', {(6, 1): shared, (6, 2): newer, (6, 5): older})
+    history(theirs, '20261213-080859', 6, 2, newer)
+    history(theirs, '20261213-080850', 6, 1, shared)
+    history(theirs, '20261015-010101', 6, 5, older)
+    out = run(mine, theirs, capsys, '--since', '20261206')
+    assert '1 packet(s) of' in out and 'left out' in out
+    assert 'image   6: added 1 packet(s) (2): now all packets received' in out
+    assert sorted(ssdv.scan(str(mine))[0][6]) == [0, 1, 2, 3, 4]
+
+
+def test_since_needs_history_files_and_a_well_formed_date(tmp_path, capsys):
+    mine = write(tmp_path / 'mine', {(6, 0): pkt(6, 0)})
+    theirs = write(tmp_path / 'theirs', {(6, 1): pkt(6, 1)})
+    assert 'no dated history files' in run(mine, theirs, capsys, '--since', '20261206')
+    assert sorted(ssdv.scan(str(mine))[0][6]) == [0]
+    with pytest.raises(SystemExit):
+        ssdv.main([str(mine), '--merge', str(theirs), '--since', 'December'])
+    with pytest.raises(SystemExit):
+        ssdv.main([str(mine), '--since', '20261206'])
