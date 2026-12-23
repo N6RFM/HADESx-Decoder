@@ -34,6 +34,7 @@ hadesx-decode examples/iq/pass_t211s_type01.iq             # must print a CRC OK
 | Symptom | Cause and fix |
 |---|---|
 | `hadesx: command not found` | Not installed, or `~/.local/bin` is not on your PATH. Run `sh tools/install.sh` from the repository and open a new terminal; if it prints a `PATH` line, run that line. Without installing: `PYTHONPATH=src python3 -m hadesx.easy ...` |
+| A picture has bands that belong to another picture | The satellite reused the image number, and packets of the later picture replaced or were added to the earlier one. To combine two stations, use `hadesx-ssdv FOLDER --merge SOURCE` (it skips images that are not the same picture) instead of copying files ([output-folder.md](output-folder.md#combining-the-results-of-two-stations---merge)). |
 | `pictures: packets stored, no JPEG` | The `ssdv` program is missing. Build it ([installing.md](installing.md#extras-you-may-need)), or set `ssdv = /full/path` in the settings file, then run `hadesx` again or `hadesx-ssdv FOLDER --all`. |
 | `voice: not made (c2dec not found ...)` | `sudo apt install codec2`. The frames are stored; the WAV is made on the next run. |
 | `no frames decoded` on a raw file | Give the sample rate: `--fs HZ` (or `fs = ...` in the settings file), or `--fs guess`; try `--swap-iq`. A WAV file needs neither. |

@@ -22,6 +22,11 @@
   pass, 5 October 2026), checked by its own CRC-32, repaired with its Reed-Solomon code (up to 16 bytes) and stored like AMSAT-EA's
   tool does; `hadesx-ssdv` assembles the JPEG (it needs the `ssdv` program). The first packet of a burst is usually lost while the
   bit clock locks, so a single pass gives a picture with gaps (`hadesx` and `hadesx-ssdv` list the missing packet numbers and estimate where in the picture they are; the position is good to a few percent).
+* **Image numbers are reused.** Two stations have been seen to hold different pictures under the same image number. The per-type folder (AMSAT-EA's
+  layout) keeps one file per image number and packet number, and a packet received later replaces the earlier one with the same number, so the
+  program cannot tell two pictures with one number apart inside a folder, and a picture whose number was reused can contain rows of another.
+  To combine two stations use `hadesx-ssdv FOLDER --merge SOURCE`, which only adds packets of an image that is really the same picture and lists
+  the rest ([output-folder.md](output-folder.md#combining-the-results-of-two-stations---merge)); do not copy the files by hand.
 * **Tracker assumptions:** a two-tone signal 1.0-2.4 kHz apart, 1.2 s latency, the whole Doppler range inside the recorded band. The
   signal can be anywhere in the band and the sample rate anything from 48 kHz (tested to 2 MHz). Two satellites in one recording work when
   they transmit at different times; simultaneous overlapping bursts are untested.
@@ -44,12 +49,12 @@
 * WAV recordings and any sample rate; recordings with two satellites; swapped I/Q; sample rate worked out from the signal.
 * The per-type output folder, voice WAVs identified by satellite, `hadesx-report`, the recording survey and probe tools.
 * `hadesx`, the short command: a settings file, one folder per satellite, voice WAV and pictures made automatically; `tools/install.sh` for an install that works from any folder.
-* SSDV image packets decoded off the air, Reed-Solomon repair, `hadesx-ssdv` (merge and JPEG); a bit-clock fix for unscrambled data that also helps HADES-L.
+* SSDV image packets decoded off the air, Reed-Solomon repair, `hadesx-ssdv` (merge and JPEG, and `--merge` to combine two stations' packets safely); a bit-clock fix for unscrambled data that also helps HADES-L.
 
 ## Roadmap ideas
 
 1. **Native UNNE-1B field decoders** checked against `hadesr.dll`, so the DLL becomes optional for the last satellite that needs it.
-2. **SSDV images:** fill the gaps of a picture from several passes (merge packets of the same image id from different folders), lock the bit clock earlier in a burst.
+2. **SSDV images:** keep two pictures that share an image number apart inside one folder (today a newer packet replaces the older one of the same number), lock the bit clock earlier in a burst.
 3. Live mode for SDR sources without GNU Radio (stream stdin / SoapySDR).
 4. Doppler-aware tracking with a TLE (use the ephemeris + local position to cross-check the tracker).
 5. Soft-decision voice repair (erasure marking for low-confidence symbols), and an optional transcription step.
