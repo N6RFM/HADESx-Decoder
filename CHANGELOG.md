@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.9.0 - 2026-12-23
+
+HADESx Decoder 1.9.0: pictures that are no longer mixed up when the satellite reuses an image number. The folder format is unchanged. Update from 1.8.1 with `git pull`; nothing is lost.
 
 * **A returning image number is another picture.** The satellite's image number is a counter that wraps about every 57 days. When a picture packet arrives for an image whose stored packets are more than 14 days older, the old picture is moved into `earlier-runs/YYYYMMDD/` (nothing is deleted) and the new one starts clean, instead of the newest packets replacing the old ones and mixing two pictures.
 * **`hadesx-ssdv FOLDER --merge SOURCE --since YYYYMMDD`:** takes only packets that the dated history files of SOURCE show were received on or after that day (image numbers are reused after weeks, so a station's files can mix two pictures).
