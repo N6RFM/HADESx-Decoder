@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+* **`hadesx-ssdv FOLDER --merge SOURCE`: a safe way to combine two stations' pictures.** The satellite reuses image numbers, so copying packets between two stations' folders can mix two different pictures. `--merge` (SOURCE is a folder, or a `.zip` of one, with the files at any depth) adds the packets of an image only when the packets both stations have are identical (the last 32 error-correction bytes, which the CRC-32 does not cover, are ignored), the size matches, neither side goes beyond the other's last packet and at least one packet is shared. Other images are skipped and listed with the reason; nothing already in the folder is changed; `--dry-run` only reports. The changed pictures are rebuilt. See docs/output-folder.md.
 * **Voice frames are counted as new only if never received before.** The folder keeps a list of every voice frame received (`.hadesx_voice`), so a frame heard again, even after another frame with the same number replaced its file, is no longer counted as new. A folder from an earlier version starts from the voice files it already holds.
 
 ## 1.8.0 - 2026-11-20

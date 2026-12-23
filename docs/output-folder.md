@@ -130,6 +130,7 @@ hadesx-ssdv ~/pass-folder                 # every image: how complete it is, whi
 hadesx-ssdv ~/pass-folder --image 218     # hades_sa_image_218.ssdv, and hades_sa_image_218.jpg if `ssdv` is installed
 hadesx-ssdv ~/pass-folder --all
 hadesx-ssdv ~/pass-folder --log           # when every picture packet arrived (add --image N for one picture)
+hadesx-ssdv ~/pass-folder --merge bristol.zip   # add another station's packets (see below)
 ```
 
 It does what AMSAT-EA's `run_ssdv.bat` does: the packets of one image are put in packet order into one `.ssdv` file and Philip Heron's
@@ -157,6 +158,42 @@ image  32: 36 of 50 packets (72 %), about 70 % of the picture
   and the rows are **estimates**, good to a few percent. `ssdv` shows a missing part as grey (or a smear) from there to the next packet.
 * **How complete:** the first percentage counts packets (only once the last packet of the image has arrived, because only then is the
   total known); "of the picture" estimates how much of the picture area is covered.
+
+### Combining the results of two stations: `--merge`
+
+```bash
+hadesx-ssdv ~/Desktop/Hadesx_Results/hades-sa --merge bristol.zip --dry-run    # say what would be merged, change nothing
+hadesx-ssdv ~/Desktop/Hadesx_Results/hades-sa --merge bristol.zip              # do it, then rebuild the pictures that changed
+```
+
+Two stations hear different packets of the same pictures, so putting their packets together fills gaps. `SOURCE` is the other station's results:
+its `hades-sa` folder, any folder above it, or a `.zip` of it (no need to unzip first or to dig out the right sub-folder).
+
+**Do not just copy the files.** The satellite reuses image numbers, and a folder keeps one file per image number and packet number, so two
+stations can hold *different* pictures under the same number. Copying by number then puts rows of one picture into the other, and the result
+looks like a finished picture that is wrong. `--merge` therefore adds the packets of an image only when everything says it is the same picture:
+
+* the packets **both** stations have are identical, apart from the last 32 bytes of the packet, the Reed-Solomon error-correction block that the
+  packet's CRC-32 does not cover (a bit error there goes unnoticed and does not touch the picture);
+* the picture size and mode agree;
+* neither station has packets beyond the other's last packet (the last packet of a picture carries an end flag);
+* and at least **one** packet is shared, because otherwise nothing shows that the two are the same picture.
+
+An image that fails any of these is skipped and listed with the reason, for example:
+
+```
+image 237: added 2 packet(s) (9, 13): now complete
+image 113: NOT merged (34 packet(s) would have been new): 1 of the 5 packets both stations have differ: a different picture with the same number
+image  96: NOT merged (3 packet(s) would have been new): no packet in common, so nothing shows that it is the same picture
+Added 2 packet(s) into 1 image(s); 2 image(s) not merged (see above); 40 image(s) had nothing new.
+```
+
+An image that only the other station has is added as it is. Nothing already in the folder is ever changed or removed: only missing packets are
+added (`.bin` and `.tlm`), each with a line in `ssdv_log.csv` that says `merged from NAME` (the reception time is not known), and the `.ssdv`
+and JPEG of every changed image are rebuilt. A skipped image is not a bad one: run `hadesx-ssdv` on the other station's folder to see it as its own picture.
+
+Limit: the check compares the other station with what the folder holds now. If a folder already mixes packets of two pictures under one number,
+nothing in the files tells them apart, so `--merge` cannot see it.
 
 ### When new packets arrived
 

@@ -7,6 +7,7 @@
     hadesx-ssdv ~/pass-folder                 # list the images found, packet by packet
     hadesx-ssdv ~/pass-folder --image 218     # build hades_sa_image_218.ssdv (and the JPEG if the `ssdv` program is installed)
     hadesx-ssdv ~/pass-folder --all           # every image
+    hadesx-ssdv ~/pass-folder --merge other-station.zip    # add another station's packets, but only where they are the same picture
 
 HADES-SA sends its camera pictures as standard SSDV packets (256 bytes, Reed-Solomon protected, github.com/fsphil/ssdv).
 `hadesx-decode --outdir FOLDER` stores every verified packet as sat_NN_type_10_ssdv_img_III_packet_PPPP.bin, exactly like
@@ -17,6 +18,7 @@ numbers are listed.  The JPEG step needs Philip Heron's `ssdv` program (build it
 ssdv-x86.exe from AMSAT-EA's utilities); without it you still get the .ssdv file.
 """
 import argparse
+import io
 import os
 import re
 import shutil
@@ -29,6 +31,19 @@ from .core import ssdv_crc_ok, ssdv_repair
 NAME = re.compile(r'^sat_(\d+)_type_10_ssdv_img_(\d+)_packet_(\d+)\.bin$')
 
 
+FEC_BYTES = 32            # the last 32 bytes of a packet are Reed-Solomon parity; the CRC-32 does not cover them, so a bit error there goes unnoticed
+
+
+def _verified(data):
+    """The 256 bytes of a good packet (a damaged one repaired with its Reed-Solomon code), or None."""
+    if len(data) != 256:
+        return None
+    if ssdv_crc_ok(data):
+        return data
+    fixed = ssdv_repair(bytes([251]) + data[5:])
+    return b'\x55\x66\xbf\x35\xfb' + fixed[0] if fixed else None
+
+
 def scan(folder):
     """{image id: {packet id: 256 good bytes}} and the number of packets that could not be used."""
     images, bad = {}, []
@@ -36,16 +51,11 @@ def scan(folder):
         m = NAME.match(name)
         if not m:
             continue
-        data = open(os.path.join(folder, name), 'rb').read()
-        if len(data) != 256:
+        with open(os.path.join(folder, name), 'rb') as f:
+            data = _verified(f.read())
+        if data is None:
             bad.append(name)
             continue
-        if not ssdv_crc_ok(data):
-            fixed = ssdv_repair(bytes([251]) + data[5:])
-            if not fixed:
-                bad.append(name)
-                continue
-            data = b'\x55\x66\xbf\x35\xfb' + fixed[0]
         images.setdefault(int(m.group(2)), {})[int(m.group(3))] = data
     return images, bad
 
@@ -280,6 +290,158 @@ def build(folder, image_id, packets, outdir=None, program=None, out=sys.stdout):
     return path, jpg
 
 
+PACKET_FILE = re.compile(r'^sat_\d+_type_10_ssdv_img_\d+_packet_\d+\.(bin|tlm)$')
+
+
+def read_source(source):
+    """{file name: bytes} of the picture-packet files (.bin and .tlm) of another station's results: `source` is a folder
+    (searched through all its sub-folders) or a .zip of one."""
+    files = {}
+    if os.path.isdir(source):
+        for root, dirs, names in os.walk(source):
+            dirs.sort()
+            for n in sorted(names):
+                if PACKET_FILE.match(n) and n not in files:
+                    with open(os.path.join(root, n), 'rb') as f:
+                        files[n] = f.read()
+    else:
+        import zipfile
+        with zipfile.ZipFile(source) as z:
+            for info in z.infolist():
+                n = os.path.basename(info.filename)
+                if not info.is_dir() and PACKET_FILE.match(n) and n not in files:
+                    files[n] = z.read(info)
+    return files
+
+
+def packets_of(files):
+    """({image: {packet: 256 good bytes}}, [names that could not be used], {(image, packet): file name}) from read_source()."""
+    images, bad, names = {}, [], {}
+    for name in sorted(files):
+        m = NAME.match(name)
+        if not m:
+            continue
+        data = _verified(files[name])
+        if data is None:
+            bad.append(name)
+            continue
+        key = (int(m.group(2)), int(m.group(3)))
+        images.setdefault(key[0], {})[key[1]] = data
+        names[key] = name
+    return images, bad, names
+
+
+def _same_packet(a, b):
+    return a[:-FEC_BYTES] == b[:-FEC_BYTES]
+
+
+def _shapes(packets):
+    return {(header(p)['w'], header(p)['h'], header(p)['mode']) for p in packets.values()}
+
+
+def judge(mine, theirs):
+    """May the packets of one image of another station be added to the same image here?
+
+    The satellite reuses image numbers, and a folder keeps one file per image number and packet number, so two stations can
+    hold different pictures under one number.  The packets are added only when everything says it is the same picture:
+    the packets both have are identical (everything the CRC-32 protects, i.e. all but the last 32 bytes), the picture size
+    and mode agree, neither side has packets beyond the other's last packet, and at least one packet is shared (otherwise
+    nothing proves it).  Returns (verdict, packet numbers to add, reason): verdict 'add', 'nothing' (they have nothing we
+    lack) or 'skip'."""
+    new = sorted(p for p in theirs if p not in mine)
+    if not new:
+        return 'nothing', [], ''
+    if not mine:
+        return 'add', new, 'a new image'
+    shared = sorted(p for p in theirs if p in mine)
+    differ = [p for p in shared if not _same_packet(mine[p], theirs[p])]
+    if differ:
+        return 'skip', new, '%d of the %d packets both stations have differ: a different picture with the same number' % (len(differ), len(shared))
+    if not _shapes(theirs) <= _shapes(mine):
+        return 'skip', new, 'the picture size or mode is not the same'
+    end_mine, end_theirs = analyse(mine)['count'], analyse(theirs)['count']
+    if end_mine is not None and max(theirs) >= end_mine:
+        return 'skip', new, 'it has packets beyond the end of the picture in this folder: a different picture'
+    if end_theirs is not None and max(mine) >= end_theirs:
+        return 'skip', new, 'this folder has packets beyond the end of its picture: a different picture'
+    if not shared:
+        return 'skip', new, 'no packet in common, so nothing shows that it is the same picture'
+    return 'add', new, ''
+
+
+def merge(folder, source, dry_run=False, program=None, out=None):
+    """Add the picture packets of another station's results (`source`: folder or .zip) to `folder` wherever judge() says it is
+    the same picture; nothing already there is changed.  Returns {image: [packet numbers added]}."""
+    out = out or sys.stdout
+    mine, _ = scan(folder)
+    files = read_source(source)
+    theirs, bad, names = packets_of(files)
+    if not theirs:
+        out.write('no SSDV packets (sat_NN_type_10_ssdv_img_III_packet_PPPP.bin) found in %s\n' % source)
+        return {}
+    label = os.path.basename(os.path.normpath(source))
+    added, skipped, nothing = {}, 0, 0
+    for image in sorted(theirs):
+        verdict, ids, reason = judge(mine.get(image, {}), theirs[image])
+        if verdict == 'nothing':
+            nothing += 1
+            continue
+        if verdict == 'skip':
+            skipped += 1
+            out.write('image %3d: NOT merged (%d packet(s) would have been new): %s\n' % (image, len(ids), reason))
+            continue
+        combined = dict(mine.get(image, {}))
+        combined.update({p: theirs[image][p] for p in ids})
+        info = analyse(combined)
+        state = 'now complete' if info['complete'] else ('still missing %s' % ranges_text(info['missing']) if info['missing'] else 'the end of the image has not arrived yet')
+        out.write('image %3d: %s %d packet(s) (%s)%s: %s\n' % (image, 'would add' if dry_run else 'added', len(ids), ranges_text(ids),
+                                                         ', ' + reason if reason else '', state))
+        added[image] = ids
+        if dry_run:
+            continue
+        for p in ids:
+            base = names[(image, p)][:-4]
+            with open(os.path.join(folder, base + '.bin'), 'wb') as f:
+                f.write(theirs[image][p])
+            if base + '.tlm' in files:
+                with open(os.path.join(folder, base + '.tlm'), 'wb') as f:
+                    f.write(files[base + '.tlm'])
+        _log_merged(folder, image, ids, label)
+    total = sum(len(v) for v in added.values())
+    out.write('%s %d packet(s) into %d image(s); %d image(s) not merged (see above); %d image(s) had nothing new.%s\n' % (
+        'Would add' if dry_run else 'Added', total, len(added), skipped, nothing, '  Nothing was changed (--dry-run).' if dry_run else ''))
+    if bad:
+        out.write('%d packet file(s) of %s could not be used (wrong length or CRC-32 that cannot be repaired).\n' % (len(bad), label))
+    if added and not dry_run:                                   # make the pictures that changed
+        images, _ = scan(folder)
+        made = False
+        for image in sorted(added):
+            buf = io.StringIO()
+            _, jpg = build(folder, image, images[image], program=program, out=buf)
+            made = made or bool(jpg)
+            for line in buf.getvalue().splitlines():
+                if 'picture:' in line:
+                    out.write(line + '\n')
+        if not made:
+            out.write('The .ssdv files are rebuilt; the JPEGs need the `ssdv` program (see docs/installing.md).\n')
+    return added
+
+
+def _log_merged(folder, image, ids, label):
+    """One line per added packet in ssdv_log.csv, like the packets of a run (the reception time is not known)."""
+    import csv
+    path = os.path.join(folder, 'ssdv_log.csv')
+    fresh = not os.path.exists(path)
+    now = time.time()
+    stamp = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(now)) + '.%03dZ' % int((now % 1) * 1000)
+    with open(path, 'a', newline='') as f:
+        w = csv.writer(f)
+        if fresh:
+            w.writerow(['added_utc', 'received_utc', 'image', 'packet', 'recording'])
+        for p in ids:
+            w.writerow([stamp, '', image, p, 'merged from ' + label])
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog='hadesx-ssdv', description=__doc__.split('\n\n')[0])
     ap.add_argument('folder', help='the --outdir folder of hadesx-decode (or the folder of AMSAT-EA\'s Windows tool)')
@@ -288,9 +450,20 @@ def main(argv=None):
     ap.add_argument('--outdir', help='where to write the .ssdv and .jpg files (default: the folder itself)')
     ap.add_argument('--ssdv', help='path of the `ssdv` program (default: looked up on the PATH)')
     ap.add_argument('--log', action='store_true', help='list when every picture packet arrived (ssdv_log.csv), newest last')
+    ap.add_argument('--merge', metavar='SOURCE', help="add the picture packets of another station's results (a folder, or a .zip of one) to FOLDER, "
+                    "but only for images that are the same picture; the others are skipped and listed, nothing is overwritten")
+    ap.add_argument('--dry-run', action='store_true', help='with --merge: only say what would be merged, change nothing')
     args = ap.parse_args(argv)
     if not os.path.isdir(args.folder):
         sys.exit('hadesx-ssdv: %s is not a folder' % args.folder)
+    if args.dry_run and not args.merge:
+        ap.error('--dry-run goes with --merge')
+    if args.merge:
+        import zipfile
+        if not (os.path.isdir(args.merge) or (os.path.isfile(args.merge) and zipfile.is_zipfile(args.merge))):
+            sys.exit('hadesx-ssdv: %s is not a folder or a .zip file' % args.merge)
+        merge(args.folder, args.merge, dry_run=args.dry_run, program=args.ssdv)
+        return 0
     images, bad = scan(args.folder)
     if not images:
         print('no SSDV packets (sat_NN_type_10_ssdv_img_III_packet_PPPP.bin) in %s' % args.folder)
