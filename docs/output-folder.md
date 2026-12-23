@@ -215,6 +215,15 @@ hadesx-ssdv ~/Desktop/Hadesx_Results/hades-sa --merge ~/bristol/Hadesx_Results/h
 
 The usual checks still apply to what is left. Without history files `--since` merges nothing.
 
+### Numbers that come back: `earlier-runs/`
+
+The image number is a counter that wraps about every 57 days, so number 48 in December is another picture than number 48 in October. When a
+picture packet arrives for an image whose stored packets were received more than 14 days earlier, the old picture (its packet files and
+the `.ssdv` and `.jpg` built from them) is moved, never deleted, into `earlier-runs/YYYYMMDD/` (the day of its first packet), and the new
+picture starts clean. The run summary says so. The history copies (`YYYYMMDD-HHMMSS_...tlm`) and `ssdv_log.csv` stay where they are. A packet
+received more than 14 days before the ones in the folder (a recording processed late) goes to `earlier-runs/` as well. Packets whose age is
+unknown (stored with `history = no` and without a log) never start a new run.
+
 ### Taking back a mixed picture: `--set-aside`
 
 If packets of another station were copied into the folder by hand (or by an older version), a picture this station received can be spoiled by

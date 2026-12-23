@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+* **A returning image number is another picture.** The satellite's image number is a counter that wraps about every 57 days. When a picture packet arrives for an image whose stored packets are more than 14 days older, the old picture is moved into `earlier-runs/YYYYMMDD/` (nothing is deleted) and the new one starts clean, instead of the newest packets replacing the old ones and mixing two pictures.
 * **`hadesx-ssdv FOLDER --merge SOURCE --since YYYYMMDD`:** takes only packets that the dated history files of SOURCE show were received on or after that day (image numbers are reused after weeks, so a station's files can mix two pictures).
 * **Pictures are no longer silently degraded.** `hadesx-ssdv` and the end-of-run summary print `WARNING` for an image whose packets contradict each other (two end flags, packets after the end, another picture size, the position in the picture going backwards): the satellite reuses image numbers, so packets of two pictures can end up under one number. "complete" is now said "all N packets received", because the program only knows about packets.
 * `--merge` refuses an image that already contradicts itself, or would after the merge.

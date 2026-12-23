@@ -22,7 +22,7 @@
   pass, 5 October 2026), checked by its own CRC-32, repaired with its Reed-Solomon code (up to 16 bytes) and stored like AMSAT-EA's
   tool does; `hadesx-ssdv` assembles the JPEG (it needs the `ssdv` program). The first packet of a burst is usually lost while the
   bit clock locks, so a single pass gives a picture with gaps (`hadesx` and `hadesx-ssdv` list the missing packet numbers and estimate where in the picture they are; the position is good to a few percent).
-* **Image numbers are reused.** Two stations have been seen to hold different pictures under the same image number. The per-type folder (AMSAT-EA's
+* **Image numbers are reused.** (Pictures of a returning number are now kept apart in `earlier-runs/`; older folders may still hold mixes.) Two stations have been seen to hold different pictures under the same image number. The per-type folder (AMSAT-EA's
   layout) keeps one file per image number and packet number, and a packet received later replaces the earlier one with the same number, so the
   program cannot tell two pictures with one number apart inside a folder, and a picture whose number was reused can contain rows of another.
   To combine two stations use `hadesx-ssdv FOLDER --merge SOURCE`, which only adds packets of an image that is really the same picture and lists

@@ -263,6 +263,10 @@ def main(argv=None, folders=None, satnogs=None, recorder_time='utc'):
         st = writer.stats
         print('%s updated: %d frame(s) written, %d new data line(s), %d duplicate line(s) skipped, %d file(s) touched'
               % (out_dir, st['frames'], st['new_dat_lines'], st['skipped_duplicates'], len(st['files'])), file=sys.stderr)
+        from .genesis import RUN_GAP_DAYS
+        for image, dest in st.get('earlier_runs', []):
+            print('image %d: its packets were received more than %d days earlier, so it is another picture under a reused number; the old one is kept in %s'
+                  % (image, RUN_GAP_DAYS, dest), file=sys.stderr)
         for (src, typ), n in sorted(st['by_type'].items()):
             new = st.get('new_by_type', {}).get((src, typ), 0) if (typ in VOICE_TYPES or (typ == 10 and src != 0xC)) else None     # 0xC = UNNE-1B: its type 10 is the game payload, not a picture
             print(type_line(src, typ, n, new), file=sys.stderr)

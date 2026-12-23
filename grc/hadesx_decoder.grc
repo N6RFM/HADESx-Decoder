@@ -3565,6 +3565,8 @@ blocks:
 
 
       VOICE_LEDGER = '.hadesx_voice'                       # hashes of every voice frame ever received, see FolderWriter
+      EARLIER_RUNS = 'earlier-runs'                        # where a picture goes when its image number is used again
+      RUN_GAP_DAYS = 14                                    # packets of one image further apart than this are different pictures
       PICTURE_LOG = 'ssdv_log.csv'                         # one line per new picture packet, see FolderWriter
 
 
@@ -3587,6 +3589,7 @@ blocks:
               self.fallback = fallback
               os.makedirs(outdir, exist_ok=True)
               self._voice_seen = None
+              self._runs = None                                         # {image: (first, last reception epoch)} of the pictures in the folder
               self.stats = {'frames': 0, 'new_dat_lines': 0, 'skipped_duplicates': 0, 'files': set(), 'by_type': {}, 'new_by_type': {}}
 
           def _path(self, name):
@@ -3652,19 +3655,22 @@ blocks:
               text, dat, (n_hist, n_tlm, n_dat, mode) = res
               touched = []
               data = text.encode('latin-1')
+              where = self.outdir                                       # the folder of the packet files (.tlm latest, .bin)
+              if ptype == 10 and not voice and mode == 'wb':
+                  where = self._picture_dir(n_dat, t)
               if self.history:
                   with open(self._path(n_hist), 'wb') as f:
                       f.write(data)
                   touched.append(n_hist)
-              with open(self._path(n_tlm), 'wb') as f:
+              with open(os.path.join(where, n_tlm), 'wb') as f:
                   f.write(data)
               touched.append(n_tlm)
               if mode == 'wb':
-                  new_packet = ptype == 10 and not voice and not os.path.exists(self._path(n_dat))
+                  new_packet = ptype == 10 and not voice and where == self.outdir and not os.path.exists(os.path.join(where, n_dat))
                   if new_packet or (voice and self._voice_new(dat)):           # new to the folder (voice: never received before)
                       k = (source, ptype)
                       self.stats['new_by_type'][k] = self.stats['new_by_type'].get(k, 0) + 1
-                  with open(self._path(n_dat), 'wb') as f:
+                  with open(os.path.join(where, n_dat), 'wb') as f:
                       f.write(dat)
                   self.stats['new_dat_lines'] += 1
                   if new_packet:
@@ -3680,6 +3686,75 @@ blocks:
               touched.append(n_dat)
               self._count(source, ptype, touched)
               return touched
+
+          def _load_runs(self):
+              """{image: (first, last)} reception times of the picture packets already in the folder, from the arrival log and from the
+              timestamped .tlm copies (packets without either are of unknown age and never start a new run)."""
+              import calendar
+              import csv
+              runs = {}
+
+              def note(image, t):
+                  first, last = runs.get(image, (t, t))
+                  runs[image] = (min(first, t), max(last, t))
+
+              path = self._path(PICTURE_LOG)
+              if os.path.exists(path):
+                  with open(path, newline='') as f:
+                      for r in csv.DictReader(f):
+                          try:
+                              note(int(r['image']), calendar.timegm(time.strptime(r['received_utc'], '%Y-%m-%dT%H:%M:%SZ')))
+                          except (KeyError, TypeError, ValueError):
+                              continue
+              pat = re.compile(r'^(\d{8})-(\d{6})_sat_\d+_type_10_ssdv_img_(\d+)_packet_\d+\.tlm$')
+              for name in os.listdir(self.outdir):
+                  m = pat.match(name)
+                  if m:
+                      try:
+                          note(int(m.group(3)), calendar.timegm(time.strptime(m.group(1) + m.group(2), '%Y%m%d%H%M%S')))
+                      except ValueError:
+                          continue
+              return runs
+
+          def _picture_dir(self, name, t):
+              """The folder for the packet files of a picture packet received at `t`.  The image number is a counter that comes back
+              after weeks, so when the packets already stored for this image are more than RUN_GAP_DAYS older than this one, they are
+              another picture: they are moved to earlier-runs/ first and this packet starts the new picture.  A packet that is that
+              much OLDER than what the folder holds (a recording processed late) goes to earlier-runs/ too."""
+              m = re.search(r'_ssdv_img_(\d+)_packet_', name)
+              if not m:
+                  return self.outdir
+              image = int(m.group(1))
+              if self._runs is None:
+                  self._runs = self._load_runs()
+              first, last = self._runs.get(image, (None, None))
+              gap = RUN_GAP_DAYS * 86400
+              if last is not None and t > last + gap:
+                  self._archive_run(image, first)
+                  first = last = None
+              elif first is not None and t < first - gap:
+                  day = os.path.join(self.outdir, EARLIER_RUNS, time.strftime('%Y%m%d', time.gmtime(t)))
+                  os.makedirs(day, exist_ok=True)
+                  return day
+              self._runs[image] = (t if first is None else min(first, t), t if last is None else max(last, t))
+              return self.outdir
+
+          def _archive_run(self, image, first):
+              """Move the picture of `image` (packet files and the .ssdv/.jpg built from them) into earlier-runs/<day of its first packet>/."""
+              packet = re.compile(r'^sat_\d+_type_10_ssdv_img_%d_packet_\d+\.(bin|tlm)$' % image)
+              built = re.compile(r'^\w+_image_%03d\.(ssdv|jpg)$' % image)
+              names = [n for n in sorted(os.listdir(self.outdir)) if packet.match(n) or built.match(n)]
+              if not names:
+                  return
+              label = time.strftime('%Y%m%d', time.gmtime(first)) if first is not None else 'unknown'
+              dest, k = os.path.join(self.outdir, EARLIER_RUNS, label), 1
+              while os.path.exists(os.path.join(dest, names[0])):
+                  k += 1
+                  dest = os.path.join(self.outdir, EARLIER_RUNS, '%s-%d' % (label, k))
+              os.makedirs(dest, exist_ok=True)
+              for n in names:
+                  os.replace(os.path.join(self.outdir, n), os.path.join(dest, n))
+              self.stats.setdefault('earlier_runs', []).append((image, dest))
 
           def _voice_new(self, data):
               """True when this voice frame (number and audio) was never received before.  Every frame ever received is

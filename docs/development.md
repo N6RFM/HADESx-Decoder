@@ -59,6 +59,7 @@ pytest -q                # several hundred tests, about a minute
 | `tests/test_ssdv.py` | SSDV image packets: CRC-32 under every plausible scrambling layout, Reed-Solomon repair (up to 16 bytes), a damaged packet off the air |
 | `tests/test_ssdv_real.py` | real SSDV packets off the air (`examples/iq/hades_sa_ssdv_pass.wav`): decoded with a valid CRC-32 and assembled |
 | `tests/test_ssdv_gaps.py` | missing SSDV packets and where they are in the picture (synthetic packets), the one-line summary, the arrival log `ssdv_log.csv` (each new packet once, packets from before the log), `hadesx` and `hadesx-ssdv` output |
+| `tests/test_runs.py` | a returning image number moves the old picture into `earlier-runs/`: same pass stays together, age read from the log after a restart, a much older packet processed late |
 | `tests/test_ssdv_merge.py` | `hadesx-ssdv --merge`: the same picture gets the missing packets, a different picture with the same number, no shared packet, packets beyond the end or another picture size are skipped, dry run, a zip with folders inside |
 | `tests/test_ssdv_images.py` | `hadesx-ssdv`: merging the packets of an image, repair, missing packet numbers, the JPEG through the reference `ssdv` program (skipped if absent) |
 | `tests/test_examples.py`, `tests/test_example_sdrconsole.py` | the bundled recordings through the command line, with known clocks and bytes |
