@@ -14,12 +14,13 @@ from hadesx.core import rs_ssdv_parity
 NO_SSDV = '/nonexistent/ssdv'
 
 
-def pkt(image, number, content=0, eoi=False, w=20, h=15, tail_error=False):
+def pkt(image, number, content=0, eoi=False, w=20, h=15, tail_error=False, mcu=None):
     """A good 256-byte SSDV packet (CRC-32 and Reed-Solomon parity right).  `content` makes a different picture."""
     b = bytearray(256)
     b[0], b[1], b[6] = 0x55, 0x66, image
     b[7], b[8], b[9], b[10], b[11] = number >> 8, number & 255, w, h, 0x18 | (4 if eoi else 0)
-    b[13], b[14] = (number * 60) >> 8, (number * 60) & 255
+    position = number * 60 if mcu is None else mcu
+    b[13], b[14] = position >> 8, position & 255
     for i in range(15, 220):
         b[i] = (content * 31 + number * 7 + i) & 255
     b[220:224] = (zlib.crc32(bytes(b[1:220])) & 0xFFFFFFFF).to_bytes(4, 'big')
@@ -48,7 +49,7 @@ def test_the_same_picture_gets_the_missing_packets(tmp_path, capsys):
     theirs = write(tmp_path / 'theirs', {(1, 1): pkt(1, 1, tail_error=True), (1, 2): pkt(1, 2), (1, 4): pkt(1, 4, eoi=True)})
     before = (mine / 'sat_03_type_10_ssdv_img_001_packet_0001.bin').read_bytes()
     out = run(mine, theirs, capsys)
-    assert 'image   1: added 2 packet(s) (2, 4): now complete' in out and 'Added 2 packet(s) into 1 image(s); 0 image(s) not merged' in out
+    assert 'image   1: added 2 packet(s) (2, 4): now all packets received' in out and 'Added 2 packet(s) into 1 image(s); 0 image(s) not merged' in out
     images, bad = ssdv.scan(str(mine))
     assert sorted(images[1]) == [0, 1, 2, 3, 4] and not bad
     assert (mine / 'sat_03_type_10_ssdv_img_001_packet_0001.bin').read_bytes() == before          # nothing already there is changed
@@ -75,6 +76,50 @@ def test_no_shared_packet_or_packets_beyond_the_end_are_not_merged(tmp_path, cap
     longer = write(tmp_path / 'longer', {(4, 1): pkt(4, 1), (4, 9): pkt(4, 9)})
     assert 'beyond the end of the picture in this folder' in run(done, longer, capsys)
     assert sorted(ssdv.scan(str(done))[0][4]) == [0, 1, 2]
+
+
+def test_packets_that_would_contradict_each_other_are_not_merged(tmp_path, capsys):
+    mine = write(tmp_path / 'mine', {(8, n): pkt(8, n) for n in (0, 1, 2)})
+    theirs = write(tmp_path / 'theirs', {(8, 1): pkt(8, 1), (8, 3): pkt(8, 3, mcu=10)})              # packet 3 would start before packet 2
+    assert 'would contradict each other' in run(mine, theirs, capsys)
+    assert sorted(ssdv.scan(str(mine))[0][8]) == [0, 1, 2]
+
+
+def test_an_image_that_already_contradicts_itself_gets_nothing_added(tmp_path, capsys):
+    mine = write(tmp_path / 'mine', {(9, 0): pkt(9, 0), (9, 1): pkt(9, 1), (9, 2): pkt(9, 2, mcu=5)})   # position goes backwards
+    theirs = write(tmp_path / 'theirs', {(9, 1): pkt(9, 1), (9, 4): pkt(9, 4, mcu=400)})
+    assert 'already here contradict each other' in run(mine, theirs, capsys)
+
+
+def log_rows(folder, rows):
+    import csv
+    with open(str(folder / 'ssdv_log.csv'), 'w', newline='') as f:
+        w = csv.writer(f)
+        w.writerow(['added_utc', 'received_utc', 'image', 'packet', 'recording'])
+        for image, packet, recording in rows:
+            w.writerow(['2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00Z', image, packet, recording])
+
+
+def test_set_aside_takes_back_packets_that_this_station_did_not_receive(tmp_path, capsys):
+    f = write(tmp_path / 'f', {(3, 0): pkt(3, 0), (3, 1): pkt(3, 1), (3, 2): pkt(3, 2), (4, 0): pkt(4, 0), (4, 1): pkt(4, 1),
+                               (5, 0): pkt(5, 0), (5, 1): pkt(5, 1)})
+    log_rows(f, [(3, 0, 'a.iq'), (3, 1, 'a.iq'), (5, 0, 'b.iq'), (5, 1, 'merged from bristol.zip')])
+    assert ssdv.main([str(f), '--set-aside', '--dry-run']) == 0
+    out = capsys.readouterr().out
+    assert 'would set aside 1 packet(s)' in out and 'Nothing was changed' in out and 'image   4' not in out
+    assert (f / 'sat_03_type_10_ssdv_img_003_packet_0002.bin').exists()
+    assert ssdv.main([str(f), '--set-aside', '--ssdv', NO_SSDV]) == 0
+    out = capsys.readouterr().out
+    assert 'image   3: set aside 1 packet(s)' in out and 'image   5: set aside 1 packet(s)' in out and '1 image(s) hold only packets from other stations' in out
+    side = f / 'other-stations'
+    assert sorted(os.listdir(str(side))) == ['sat_03_type_10_ssdv_img_003_packet_0002.bin', 'sat_03_type_10_ssdv_img_003_packet_0002.tlm',
+                                             'sat_03_type_10_ssdv_img_005_packet_0001.bin', 'sat_03_type_10_ssdv_img_005_packet_0001.tlm']
+    images, _ = ssdv.scan(str(f))
+    assert sorted(images[3]) == [0, 1] and sorted(images[4]) == [0, 1] and sorted(images[5]) == [0]
+    assert ssdv.main([str(f), '--set-aside']) == 0
+    assert 'Nothing to set aside' in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        ssdv.main([str(f), '--set-aside', '--merge', str(tmp_path)])
 
 
 def test_a_different_picture_size_is_not_merged(tmp_path, capsys):

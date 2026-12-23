@@ -34,7 +34,7 @@ def test_ranges_text():
 def test_a_complete_image():
     a = ssdv.analyse(image(range(5)))
     assert a['complete'] and a['missing'] == [] and a['count'] == 5 and a['covered'] == 1.0
-    assert ssdv.bar(a) == '#####' and 'complete' in ssdv.describe(1, a)[0]
+    assert ssdv.bar(a) == '#####' and 'all 5 packets received' in ssdv.describe(1, a)[0] and a['warnings'] == []
 
 
 def test_a_gap_in_the_middle_is_placed_in_the_picture():
@@ -58,7 +58,35 @@ def test_the_start_and_the_unknown_end_of_an_image():
 def test_the_short_line_of_the_summary():
     a = ssdv.analyse(image([0, 1, 3, 4]))
     assert ssdv.one_line(1, a, [3, 4]) == 'image   1: 4 of 5 packets (80 %), 2 new this run, missing 2'
-    assert 'complete' in ssdv.one_line(1, ssdv.analyse(image(range(5))))
+    assert 'all 5 packets received' in ssdv.one_line(1, ssdv.analyse(image(range(5))))
+
+
+def test_packets_that_contradict_each_other_are_flagged():
+    two_ends = {0: pkt(1, 0, 0), 1: pkt(1, 1, 60), 2: pkt(1, 2, 120, eoi=True), 3: pkt(1, 3, 180), 4: pkt(1, 4, 240, eoi=True)}
+    w = ssdv.analyse(two_ends)['warnings']
+    assert len(w) == 1 and 'packets 2, 4' in w[0]
+    after_end = {0: pkt(1, 0, 0), 1: pkt(1, 1, 60), 2: pkt(1, 2, 120, eoi=True), 4: pkt(1, 4, 240)}
+    w = ssdv.analyse(after_end)['warnings']
+    assert len(w) == 1 and 'packets 4 come after the last packet of the picture (2)' in w[0]
+    back = {0: pkt(1, 0, 0), 1: pkt(1, 1, 60), 2: pkt(1, 2, 120), 3: pkt(1, 3, 50), 4: pkt(1, 4, 240, eoi=True)}
+    w = ssdv.analyse(back)['warnings']
+    assert len(w) == 1 and 'goes backwards at packet 3' in w[0]
+    size = {0: pkt(1, 0, 0), 1: pkt(1, 1, 60, w=10), 2: pkt(1, 2, 120, eoi=True)}
+    assert 'same picture size' in ssdv.analyse(size)['warnings'][0]
+    quiet = {0: pkt(1, 0, 0), 1: pkt(1, 1, 0xFFFF), 2: pkt(1, 2, 120, eoi=True)}        # no block starts in packet 1: not a contradiction
+    assert ssdv.analyse(quiet)['warnings'] == []
+    info = ssdv.analyse(back)
+    assert 'WARNING: the position in the picture goes backwards' in '\n'.join(ssdv.describe(1, info))
+    assert 'WARNING' in ssdv.one_line(1, info) and 'WARNING' not in ssdv.one_line(1, ssdv.analyse(image(range(5))))
+    full = ssdv.describe(1, ssdv.analyse(two_ends))[0]
+    assert 'contradict each other' in full
+
+
+def test_real_packets_off_the_air_raise_no_warning(tmp_path):
+    root = tmp_path / 'out'
+    decode([SA, '--outroot', str(root)])
+    images, _ = ssdv.scan(str(root / 'hades-sa'))
+    assert images and all(ssdv.analyse(p)['warnings'] == [] for p in images.values())
 
 
 def test_long_images_get_a_scaled_bar():

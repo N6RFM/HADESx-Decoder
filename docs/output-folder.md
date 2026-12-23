@@ -158,6 +158,13 @@ image  32: 36 of 50 packets (72 %), about 70 % of the picture
   and the rows are **estimates**, good to a few percent. `ssdv` shows a missing part as grey (or a smear) from there to the next packet.
 * **How complete:** the first percentage counts packets (only once the last packet of the image has arrived, because only then is the
   total known); "of the picture" estimates how much of the picture area is covered.
+* **"All N packets received"** means that every packet number from 0 to the last is there and the last one carries the end flag. It is a
+  statement about packets, not about the picture: a blank white or black frame is only 6-8 packets, and it does not prove that the packets
+  belong to one picture (see the next point).
+* **WARNING:** the satellite reuses image numbers, so the packets stored under one number can come from two different pictures. `hadesx-ssdv`
+  (and the end-of-run summary) print `WARNING` for an image whose packets contradict each other: the end flag on two packets, packets after the
+  last one, packets of another picture size, or the position in the picture going backwards. Such a picture shows bands or a block of the wrong
+  colour. No warning does not prove that a picture is right; look at it.
 
 ### Combining the results of two stations: `--merge`
 
@@ -182,7 +189,7 @@ looks like a finished picture that is wrong. `--merge` therefore adds the packet
 An image that fails any of these is skipped and listed with the reason, for example:
 
 ```
-image 237: added 2 packet(s) (9, 13): now complete
+image 237: added 2 packet(s) (9, 13): now all packets received
 image 113: NOT merged (34 packet(s) would have been new): 1 of the 5 packets both stations have differ: a different picture with the same number
 image  96: NOT merged (3 packet(s) would have been new): no packet in common, so nothing shows that it is the same picture
 Added 2 packet(s) into 1 image(s); 2 image(s) not merged (see above); 40 image(s) had nothing new.
@@ -192,8 +199,25 @@ An image that only the other station has is added as it is. Nothing already in t
 added (`.bin` and `.tlm`), each with a line in `ssdv_log.csv` that says `merged from NAME` (the reception time is not known), and the `.ssdv`
 and JPEG of every changed image are rebuilt. A skipped image is not a bad one: run `hadesx-ssdv` on the other station's folder to see it as its own picture.
 
-Limit: the check compares the other station with what the folder holds now. If a folder already mixes packets of two pictures under one number,
-nothing in the files tells them apart, so `--merge` cannot see it.
+`--merge` never makes a picture worse: it refuses an image whose packets already contradict each other (a mixed picture) or would after the
+merge. The check compares the other station with what the folder holds now, so a mix with no contradiction in it cannot be seen.
+
+### Taking back a mixed picture: `--set-aside`
+
+If packets of another station were copied into the folder by hand (or by an older version), a picture this station received can be spoiled by
+packets of a different picture. The folder knows which packets this station received itself (the arrival log, and the timestamped copies of
+older packets); the others did not come from this station's own recordings.
+
+```bash
+hadesx-ssdv ~/Desktop/Hadesx_Results/hades-sa --set-aside --dry-run    # say what would be taken back
+hadesx-ssdv ~/Desktop/Hadesx_Results/hades-sa --set-aside              # do it
+hadesx-ssdv ~/Desktop/Hadesx_Results/hades-sa --merge bristol.zip      # put back, safely, what belongs to the same picture
+```
+
+In every image that this station received packets of itself, the packets it did not receive are moved (never deleted) into `other-stations/`
+inside the folder, and the pictures are rebuilt. Images made only of packets from other stations are left alone. Packets that were counted as
+this station's own because their record is missing (a folder made with `history = no`) would be set aside too, so look at `--dry-run` first;
+moving the files back out of `other-stations/` undoes it.
 
 ### When new packets arrived
 

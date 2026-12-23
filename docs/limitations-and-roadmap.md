@@ -26,7 +26,8 @@
   layout) keeps one file per image number and packet number, and a packet received later replaces the earlier one with the same number, so the
   program cannot tell two pictures with one number apart inside a folder, and a picture whose number was reused can contain rows of another.
   To combine two stations use `hadesx-ssdv FOLDER --merge SOURCE`, which only adds packets of an image that is really the same picture and lists
-  the rest ([output-folder.md](output-folder.md#combining-the-results-of-two-stations---merge)); do not copy the files by hand.
+  the rest ([output-folder.md](output-folder.md#combining-the-results-of-two-stations---merge)); do not copy the files by hand. `hadesx-ssdv` and the end-of-run summary print a WARNING for an image whose packets contradict each other,
+  and `hadesx-ssdv FOLDER --set-aside` takes back packets that were copied from another station into a picture this station received itself.
 * **Tracker assumptions:** a two-tone signal 1.0-2.4 kHz apart, 1.2 s latency, the whole Doppler range inside the recorded band. The
   signal can be anywhere in the band and the sample rate anything from 48 kHz (tested to 2 MHz). Two satellites in one recording work when
   they transmit at different times; simultaneous overlapping bursts are untested.

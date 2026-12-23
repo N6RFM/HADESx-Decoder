@@ -85,6 +85,31 @@ def ranges_text(numbers):
     return ', '.join(str(r[0]) if len(r) == 1 else '%d-%d' % (r[0], r[-1]) for r in out)
 
 
+def _warnings(hd, eoi, count):
+    """The ways in which the packets of one image contradict each other, which happens when packets of two different
+    pictures sit under one image number.  One sentence for each; [] when nothing is wrong."""
+    out = []
+    if len(eoi) > 1:
+        out.append('the end-of-image flag is on packets %s, but a picture has only one end: packets of two pictures are mixed' % ranges_text(eoi))
+    late = [i for i in hd if count is not None and i >= count]
+    if late:
+        out.append('packets %s come after the last packet of the picture (%d): packets of another picture are mixed in' % (ranges_text(late), count - 1))
+    if len({(h['w'], h['h'], h['mode']) for h in hd.values()}) > 1:
+        out.append('the packets do not all have the same picture size or mode: packets of two pictures are mixed')
+    back, last = [], None
+    for i in sorted(hd):
+        m = hd[i]['mcu']
+        if m == 0xFFFF:                                  # no block starts in this packet
+            continue
+        if last is not None and m < last:
+            back.append(i)
+        last = m
+    if back:
+        out.append('the position in the picture goes backwards at packet%s %s: packets of different pictures are mixed' % (
+            '' if len(back) == 1 else 's', ranges_text(back[:12]) + (' ...' if len(back) > 12 else '')))
+    return out
+
+
 def analyse(packets):
     """What is there and what is missing of one image.  packets: {packet id: 256 bytes}.
 
@@ -129,7 +154,8 @@ def analyse(packets):
     lost = sum(g['y1'] - g['y0'] for g in gaps) + (tail['y1'] - tail['y0'] if tail else 0.0)
     return {'present': len(ids), 'count': count, 'top': top, 'missing': missing, 'gaps': gaps, 'tail': tail,
             'complete': not missing and count is not None, 'covered': max(0.0, 1.0 - lost),
-            'rows': first['h'] * 16, 'width': first['w'] * 16, 'ids': ids}
+            'rows': first['h'] * 16, 'width': first['w'] * 16, 'ids': ids,
+            'warnings': _warnings(hd, eoi, count)}
 
 
 def bar(info, width=100):
@@ -162,8 +188,10 @@ def describe(image_id, info, new=None):
         head = 'image %3d: %d packet%s so far (numbers up to %d), end of the image not received yet, about %s of the picture' % (
             image_id, n, '' if n == 1 else 's', info['top'], _pct(info['covered']))
     if info['complete']:
-        head = 'image %3d: complete, all %d packets' % (image_id, info['count'])
-    lines = [head]
+        head = 'image %3d: all %d packets received' % (image_id, info['count'])
+        if info['warnings']:
+            head += ', but they contradict each other (see WARNING)'
+    lines = [head] + ['  WARNING: ' + w for w in info['warnings']]
     if new:
         lines.append('  new in the latest run: %d packet(s): %s' % (len(new), ranges_text(new)))
     lines.append('  packets: ' + bar(info))
@@ -186,7 +214,7 @@ def describe(image_id, info, new=None):
 def one_line(image_id, info, new=None):
     """The short form for the summary of a run: how much of the image there is, what is new, what is missing."""
     if info['complete']:
-        text = 'image %3d: complete, %d packets' % (image_id, info['count'])
+        text = 'image %3d: all %d packets received' % (image_id, info['count'])
     elif info['count']:
         text = 'image %3d: %d of %d packets (%s)' % (image_id, info['present'], info['count'], _pct(info['present'] / float(info['count'])))
     else:
@@ -197,6 +225,8 @@ def one_line(image_id, info, new=None):
     if info['missing']:
         m = ranges_text(info['missing'])
         text += ', missing ' + (m if len(m) <= 60 else m[:57] + '...')
+    if info['warnings']:
+        text += ' - WARNING: packets of more than one picture are mixed (hadesx-ssdv FOLDER --image %d says why)' % image_id
     return text
 
 
@@ -364,6 +394,13 @@ def judge(mine, theirs):
         return 'skip', new, 'it has packets beyond the end of the picture in this folder: a different picture'
     if end_theirs is not None and max(mine) >= end_theirs:
         return 'skip', new, 'this folder has packets beyond the end of its picture: a different picture'
+    if analyse(mine)['warnings']:
+        return 'skip', new, 'the packets already here contradict each other (a mixed picture, see hadesx-ssdv --image N), so nothing is added to it'
+    both = dict(mine)
+    both.update({p: theirs[p] for p in new})
+    after = analyse(both)['warnings']
+    if after:
+        return 'skip', new, 'with them the packets would contradict each other (%s)' % after[0]
     if not shared:
         return 'skip', new, 'no packet in common, so nothing shows that it is the same picture'
     return 'add', new, ''
@@ -393,7 +430,7 @@ def merge(folder, source, dry_run=False, program=None, out=None):
         combined = dict(mine.get(image, {}))
         combined.update({p: theirs[image][p] for p in ids})
         info = analyse(combined)
-        state = 'now complete' if info['complete'] else ('still missing %s' % ranges_text(info['missing']) if info['missing'] else 'the end of the image has not arrived yet')
+        state = 'now all packets received' if info['complete'] else ('still missing %s' % ranges_text(info['missing']) if info['missing'] else 'the end of the image has not arrived yet')
         out.write('image %3d: %s %d packet(s) (%s)%s: %s\n' % (image, 'would add' if dry_run else 'added', len(ids), ranges_text(ids),
                                                          ', ' + reason if reason else '', state))
         added[image] = ids
@@ -427,6 +464,67 @@ def merge(folder, source, dry_run=False, program=None, out=None):
     return added
 
 
+OTHERS = 'other-stations'
+STEM = re.compile(r'^(sat_\d+_type_10_ssdv_img_(\d+)_packet_(\d+))\.(bin|tlm)$')
+
+
+def received_here(folder):
+    """{(image, packet)} that this station received itself: the arrival log (packets added by --merge do not count) and the
+    packets stored before the log existed (they have timestamped .tlm copies)."""
+    return {(r['image'], r['packet']) for r in arrivals(folder) if not str(r.get('recording', '')).startswith('merged from')}
+
+
+def set_aside_others(folder, dry_run=False, program=None, out=None):
+    """Take packets that this station did not receive itself (copied in from another station by hand) out of every image
+    that it did receive packets of itself, so that such a picture is the picture this station heard and nothing else.  The
+    packets are moved, not deleted, into FOLDER/other-stations/.  Images made of nothing but outside packets are left alone.
+    Returns {image: [packet numbers moved]}."""
+    out = out or sys.stdout
+    images, _ = scan(folder)
+    mine = received_here(folder)
+    stems = {}
+    for name in sorted(os.listdir(folder)):
+        m = STEM.match(name)
+        if m:
+            stems.setdefault((int(m.group(2)), int(m.group(3))), []).append(name)
+    moved, only_outside = {}, 0
+    for image in sorted(images):
+        own = [p for p in images[image] if (image, p) in mine]
+        other = [p for p in images[image] if (image, p) not in mine]
+        if own and other:
+            moved[image] = other
+        elif other:
+            only_outside += 1
+    side = os.path.join(folder, OTHERS)
+    for image, ids in sorted(moved.items()):
+        out.write('image %3d: %s %d packet(s) that this station did not receive itself (%s); it received %d itself\n' % (
+            image, 'would set aside' if dry_run else 'set aside', len(ids), ranges_text(ids), len(images[image]) - len(ids)))
+        if dry_run:
+            continue
+        os.makedirs(side, exist_ok=True)
+        for p in ids:
+            for name in stems.get((image, p), []):
+                os.replace(os.path.join(folder, name), os.path.join(side, name))
+    total = sum(len(v) for v in moved.values())
+    if not moved:
+        out.write('Nothing to set aside: every image holds only packets this station received itself, or only packets from other stations.\n')
+    else:
+        out.write('%s %d packet(s) of %d image(s)%s.  %d image(s) hold only packets from other stations and are left as they are.\n' % (
+            'Would set aside' if dry_run else 'Set aside', total, len(moved),
+            '  Nothing was changed (--dry-run)' if dry_run else ' into %s, nothing was deleted' % side, only_outside))
+        if not dry_run:
+            out.write('Packets of another station that belong to the same picture can come back safely with: hadesx-ssdv %s --merge SOURCE\n' % folder)
+    if moved and not dry_run:
+        images, _ = scan(folder)
+        for image in sorted(moved):
+            buf = io.StringIO()
+            build(folder, image, images[image], program=program, out=buf)
+            for line in buf.getvalue().splitlines():
+                if 'picture:' in line:
+                    out.write(line + '\n')
+    return moved
+
+
 def _log_merged(folder, image, ids, label):
     """One line per added packet in ssdv_log.csv, like the packets of a run (the reception time is not known)."""
     import csv
@@ -452,12 +550,18 @@ def main(argv=None):
     ap.add_argument('--log', action='store_true', help='list when every picture packet arrived (ssdv_log.csv), newest last')
     ap.add_argument('--merge', metavar='SOURCE', help="add the picture packets of another station's results (a folder, or a .zip of one) to FOLDER, "
                     "but only for images that are the same picture; the others are skipped and listed, nothing is overwritten")
-    ap.add_argument('--dry-run', action='store_true', help='with --merge: only say what would be merged, change nothing')
+    ap.add_argument('--set-aside', action='store_true', help='move the packets that this station did not receive itself (copied from another station) out of the images it did receive, into FOLDER/other-stations/ (nothing is deleted); then --merge puts back those that are the same picture')
+    ap.add_argument('--dry-run', action='store_true', help='with --merge or --set-aside: only say what would be done, change nothing')
     args = ap.parse_args(argv)
     if not os.path.isdir(args.folder):
         sys.exit('hadesx-ssdv: %s is not a folder' % args.folder)
-    if args.dry_run and not args.merge:
-        ap.error('--dry-run goes with --merge')
+    if args.dry_run and not (args.merge or args.set_aside):
+        ap.error('--dry-run goes with --merge or --set-aside')
+    if args.set_aside and args.merge:
+        ap.error('use --set-aside and --merge one after the other')
+    if args.set_aside:
+        set_aside_others(args.folder, dry_run=args.dry_run, program=args.ssdv)
+        return 0
     if args.merge:
         import zipfile
         if not (os.path.isdir(args.merge) or (os.path.isfile(args.merge) and zipfile.is_zipfile(args.merge))):
